@@ -278,11 +278,26 @@ whitenoise>=6.6
 
 ### 6.5 Tester en local avant de dockeriser
 
-```bash
+En développement local, active `DEBUG` pour que `runserver` serve aussi les fichiers statiques de l'admin. Dans PowerShell :
+
+```powershell
+$env:DEBUG = "True"
+$env:ALLOWED_HOSTS = "localhost,127.0.0.1"
+python manage.py migrate
+python manage.py createsuperuser
 python manage.py runserver
 ```
 
-Ouvre `http://127.0.0.1:8000` : tu dois voir ta page. Règle d'or : **si ça ne marche pas en local, ça ne marchera pas dans Docker**.
+Ouvre `http://127.0.0.1:8000/admin/` et connecte-toi avec le compte créé. Tu peux aussi vérifier la page d'accueil sur `http://127.0.0.1:8000`. En production, garde `DEBUG=False` et lance `python manage.py collectstatic --noinput` avant Gunicorn (le Dockerfile le fait à la construction de l'image).
+
+Pour Linux/macOS, définis les variables avant de lancer les commandes :
+
+```bash
+export DEBUG=True
+export ALLOWED_HOSTS=localhost,127.0.0.1
+```
+
+Règle d'or : **si ça ne marche pas en local, ça ne marchera pas dans Docker**.
 
 ## 7. Dockeriser l'application
 
