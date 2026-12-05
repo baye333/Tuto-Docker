@@ -306,45 +306,45 @@ Règle d'or : **si ça ne marche pas en local, ça ne marchera pas dans Docker**
 À la racine du projet, crée un fichier nommé exactement `Dockerfile` (sans extension) :
 
 ```dockerfile
-# 1. Image de base légère avec Python
-FROM python:3.12-slim
-
-# 2. Variables d'environnement Python
-ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
-
-# 3. Dossier de travail dans le conteneur
+# Les dépendances sont installées dans un environnement réutilisable.
+FROM python:3.11-slim AS builder
+ENV VIRTUAL_ENV=/opt/venv
+RUN python -m venv "$VIRTUAL_ENV"
+ENV PATH="$VIRTUAL_ENV/bin:$PATH"
 WORKDIR /app
-
-# 4. Installer les dépendances (couche mise en cache)
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# 5. Copier le code de l'application
-COPY . .
+# L'image finale doit aussi recevoir l'environnement qui contient Django.
+FROM python:3.11-slim AS runtime
+ENV VIRTUAL_ENV=/opt/venv \
+    PATH="/opt/venv/bin:$PATH" \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+WORKDIR /app
+COPY --from=builder /opt/venv /opt/venv
+COPY manage.py .
+COPY config ./config
+COPY core ./core
 
-# 6. Collecter les fichiers statiques
-RUN python manage.py collectstatic --noinput
-
-# 7. Utilisateur non-root (sécurité)
-RUN useradd --create-home appuser && chown -R appuser /app
-USER appuser
-
-# 8. Documenter le port utilisé
+RUN python manage.py collectstatic --noinput \
+    && addgroup --system app \
+    && adduser --system --ingroup app app \
+    && chown -R app:app /app
+USER app
 EXPOSE 8000
-
-# 9. Commande de démarrage : Gunicorn
 CMD ["gunicorn", "config.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "3"]
 ```
 
 **Explication ligne par ligne :**
 
-- `FROM python:3.12-slim` : image officielle Python, version allégée.
+- Les deux étapes utilisent `python:3.11-slim` : l'étape finale doit utiliser la même version Python que celle de l'environnement virtuel.
+- L'environnement `/opt/venv` est copié du builder vers l'image finale. Sans cette copie, Django reste dans l'étape builder et `ModuleNotFoundError: No module named 'django'` apparaît au démarrage.
 - `ENV PYTHONUNBUFFERED=1` : les logs s'affichent immédiatement dans `docker logs`.
-- `WORKDIR /app` : toutes les commandes suivantes s'exécutent dans `/app`.
-- `COPY requirements.txt .` puis `RUN pip install` **avant** `COPY . .` : Docker met en cache chaque couche. Tant que `requirements.txt` ne change pas, les dépendances ne sont pas réinstallées lors d'un rebuild. C'est l'astuce n°1 pour des builds rapides.
+- `COPY requirements.txt .` puis `RUN pip install` : Docker met en cache l'installation. Tant que `requirements.txt` ne change pas, les dépendances ne sont pas réinstallées lors d'un rebuild.
+- Le code est copié fichier par fichier pour ne pas embarquer le virtualenv local ni la base SQLite locale.
 - `collectstatic` : rassemble les fichiers CSS/JS dans `staticfiles/`.
-- `USER appuser` : ne jamais exécuter l'application en root dans le conteneur.
+- `USER app` : ne jamais exécuter l'application en root dans le conteneur.
 - `EXPOSE 8000` : simple documentation. Cela **ne publie pas** le port : c'est le `-p` au lancement qui le fait.
 - `0.0.0.0` : indispensable. Si Gunicorn écoutait sur `127.0.0.1`, il ne serait joignable que depuis l'intérieur du conteneur.
 - **Gunicorn** remplace `runserver`, qui est réservé au développement.
