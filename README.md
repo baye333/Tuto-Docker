@@ -627,6 +627,17 @@ Sur n'importe quel serveur, tu peux ensuite faire `docker pull TON_PSEUDO/django
 48:00 Conclusion
 ```
 
+
+sudo docker rm -f django-container
+sudo docker build -t django-app:latest .
+
+SECRET_KEY=$(openssl rand -hex 32)
+sudo docker run -d --name django-container --restart unless-stopped \
+  -p 8000:8000 \
+  -e SECRET_KEY="$SECRET_KEY" \
+  -e ALLOWED_HOSTS='IP_PUBLIQUE,localhost,127.0.0.1' \
+  -e DEBUG=False \
+  django-app:latest
 Les timecodes sont indicatifs : ajuste-les après montage.
 
 Bon déploiement ! 🚀
