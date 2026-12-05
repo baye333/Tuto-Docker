@@ -306,45 +306,33 @@ Règle d'or : **si ça ne marche pas en local, ça ne marchera pas dans Docker**
 À la racine du projet, crée un fichier nommé exactement `Dockerfile` (sans extension) :
 
 ```dockerfile
-# Les dépendances sont installées dans un environnement réutilisable.
-FROM python:3.11-slim AS builder
-ENV VIRTUAL_ENV=/opt/venv
-RUN python -m venv "$VIRTUAL_ENV"
-ENV PATH="$VIRTUAL_ENV/bin:$PATH"
+FROM python:3.11-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
 WORKDIR /app
+
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# L'image finale doit aussi recevoir l'environnement qui contient Django.
-FROM python:3.11-slim AS runtime
-ENV VIRTUAL_ENV=/opt/venv \
-    PATH="/opt/venv/bin:$PATH" \
-    PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
-WORKDIR /app
-COPY --from=builder /opt/venv /opt/venv
 COPY manage.py .
 COPY config ./config
 COPY core ./core
 
-RUN python manage.py collectstatic --noinput \
-    && addgroup --system app \
-    && adduser --system --ingroup app app \
-    && chown -R app:app /app
-USER app
+RUN python manage.py collectstatic --noinput
+
 EXPOSE 8000
 CMD ["gunicorn", "config.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "3", "--no-control-socket"]
 ```
 
 **Explication ligne par ligne :**
 
-- Les deux étapes utilisent `python:3.11-slim` : l'étape finale doit utiliser la même version Python que celle de l'environnement virtuel.
-- L'environnement `/opt/venv` est copié du builder vers l'image finale. Sans cette copie, Django reste dans l'étape builder et `ModuleNotFoundError: No module named 'django'` apparaît au démarrage.
+- `FROM python:3.11-slim` : image officielle Python légère.
 - `ENV PYTHONUNBUFFERED=1` : les logs s'affichent immédiatement dans `docker logs`.
-- `COPY requirements.txt .` puis `RUN pip install` : Docker met en cache l'installation. Tant que `requirements.txt` ne change pas, les dépendances ne sont pas réinstallées lors d'un rebuild.
+- `COPY requirements.txt .` puis `RUN pip install` : installe Django et les dépendances dans cette image.
 - Le code est copié fichier par fichier pour ne pas embarquer le virtualenv local ni la base SQLite locale.
 - `collectstatic` : rassemble les fichiers CSS/JS dans `staticfiles/`.
-- `USER app` : ne jamais exécuter l'application en root dans le conteneur.
 - `EXPOSE 8000` : simple documentation. Cela **ne publie pas** le port : c'est le `-p` au lancement qui le fait.
 - `0.0.0.0` : indispensable. Si Gunicorn écoutait sur `127.0.0.1`, il ne serait joignable que depuis l'intérieur du conteneur.
 - **Gunicorn** remplace `runserver`, qui est réservé au développement.
